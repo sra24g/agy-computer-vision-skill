@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "wfcs": {
+      "command": "python",
+      "args": [
+        "-m",
+        "wfcs",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ],
+      "env": {
+        "PYTHONPATH": "${PLUGIN_ROOT}/src",
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "WFCS_DATA_DIR": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}
+

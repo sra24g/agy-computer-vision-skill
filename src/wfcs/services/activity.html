@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WFCS Activity Panel</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+    }
+    body {
+      margin: 0;
+      padding: 14px;
+      background: var(--color-background-primary, #11161d);
+      color: var(--color-text-primary, #eef2f6);
+      font-family: var(--font-sans, "Segoe UI", system-ui, sans-serif);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .card {
+      background: var(--color-background-secondary, #19212b);
+      border: 1px solid var(--color-border-primary, #2b3645);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .title {
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--color-background-tertiary, #232d3b);
+      color: var(--color-text-secondary, #b5c0cf);
+    }
+    .badge.ok {
+      background: #143d2b;
+      color: #6ee7b7;
+    }
+    .badge.stop {
+      background: #4b181c;
+      color: #fca5a5;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .kv-label {
+      font-size: 11px;
+      color: var(--color-text-secondary, #9aa6b8);
+    }
+    .kv-val {
+      font-weight: 500;
+      word-break: break-word;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    button {
+      border: 1px solid var(--color-border-primary, #334155);
+      background: var(--color-background-tertiary, #222c38);
+      color: var(--color-text-primary, #eef2f6);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.danger {
+      border-color: #7f1d1d;
+      background: #450a0a;
+      color: #fecaca;
+    }
+    .history {
+      list-style: none;
+      margin: 8px 0 0;
+      padding: 0;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .history li {
+      padding: 6px 0;
+      border-bottom: 1px solid var(--color-border-secondary, #232d3b);
+      font-size: 12px;
+    }
+    .history li:last-child {
+      border-bottom: none;
+    }
+    .muted {
+      color: var(--color-text-secondary, #9aa6b8);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="title">WFCS Desktop Activity</div>
+      <span id="status-badge" class="badge">Idle</span>
+    </div>
+    <div class="grid">
+      <div>
+        <div class="kv-label">Policy Mode</div>
+        <div id="mode-val" class="kv-val">-</div>
+      </div>
+      <div>
+        <div class="kv-label">Emergency Stop</div>
+        <div id="stop-val" class="kv-val">-</div>
+      </div>
+      <div>
+        <div class="kv-label">Active Goal</div>
+        <div id="goal-val" class="kv-val">None</div>
+      </div>
+      <div>
+        <div class="kv-label">Last Action</div>
+        <div id="action-val" class="kv-val">-</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="refresh-btn" type="button">Refresh Status</button>
+      <button id="stop-btn" class="danger" type="button">Emergency Stop</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="title">Recent Actions</div>
+    <ul id="history-list" class="history">
+      <li class="muted">No actions recorded yet.</li>
+    </ul>
+  </div>
+
+  <script>
+    (function () {
+      let nextId = 1;
+      const pending = new Map();
+
+      function sendRequest(method, params) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          window.parent.postMessage({ jsonrpc: "2.0", id, method, params: params || {} }, "*");
+        });
+      }
+
+      function sendNotification(method, params) {
+        window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+      }
+
+      function applyVars(vars) {
+        if (!vars || typeof vars !== "object") return;
+        const root = document.documentElement.style;
+        for (const [k, v] of Object.entries(vars)) {
+          if (typeof v === "string") root.setProperty(k, v);
+        }
+      }
+
+      function renderState(payload) {
+        if (!payload || typeof payload !== "object") return;
+        const details = payload.details || payload;
+        const session = details.session || details;
+        const badge = document.getElementById("status-badge");
+        const stopped = Boolean(details.emergency_stop || session.emergency_stop);
+        const active = Boolean(session.active);
+
+        if (stopped) {
+          badge.textContent = "Emergency Stop";
+          badge.className = "badge stop";
+        } else if (active) {
+          badge.textContent = "Active";
+          badge.className = "badge ok";
+        } else {
+          badge.textContent = "Ready";
+          badge.className = "badge";
+        }
+
+        document.getElementById("mode-val").textContent = details.mode || "-";
+        document.getElementById("stop-val").textContent = stopped ? "TRIGGERED" : "Clear";
+        document.getElementById("goal-val").textContent = session.goal || "None";
+        document.getElementById("action-val").textContent = session.current_action || "-";
+
+        const list = document.getElementById("history-list");
+        const items = Array.isArray(session.recent_actions) ? session.recent_actions : [];
+        list.innerHTML = "";
+        if (!items.length) {
+          const li = document.createElement("li");
+          li.className = "muted";
+          li.textContent = "No actions recorded yet.";
+          list.appendChild(li);
+          return;
+        }
+        for (const item of items.slice().reverse()) {
+          const li = document.createElement("li");
+          const actionText = String(item.action || "action");
+          const statusText = String(item.status || "");
+          const msgText = String(item.message || "");
+          li.textContent = `${actionText} [${statusText}] - ${msgText}`;
+          list.appendChild(li);
+        }
+      }
+
+      function handleToolResult(result) {
+        if (!result) return;
+        if (result.structuredContent) {
+          renderState(result.structuredContent);
+          return;
+        }
+        if (Array.isArray(result.content)) {
+          for (const block of result.content) {
+            if (block && block.type === "text" && block.text) {
+              try {
+                renderState(JSON.parse(block.text));
+                return;
+              } catch (_) {}
+            }
+          }
+        }
+      }
+
+      window.addEventListener("message", (event) => {
+        const msg = event.data;
+        if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          const entry = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) entry.reject(msg.error);
+          else entry.resolve(msg.result);
+          return;
+        }
+        if (msg.method === "ui/notifications/tool-result") {
+          handleToolResult(msg.params);
+        } else if (msg.method === "ui/notifications/host-context-changed") {
+          if (msg.params && msg.params.styles && msg.params.styles.variables) {
+            applyVars(msg.params.styles.variables);
+          }
+        }
+      });
+
+      document.getElementById("refresh-btn").addEventListener("click", async () => {
+        try {
+          const res = await sendRequest("tools/call", { name: "wfcs_get_status", arguments: {} });
+          handleToolResult(res);
+        } catch (_) {}
+      });
+
+      document.getElementById("stop-btn").addEventListener("click", async () => {
+        try {
+          const res = await sendRequest("tools/call", {
+            name: "wfcs_emergency_stop",
+            arguments: { clear: false, reason: "Triggered from WFCS Activity Panel" }
+          });
+          handleToolResult(res);
+        } catch (_) {}
+      });
+
+      (async () => {
+        try {
+          const initRes = await sendRequest("ui/initialize", {
+            appInfo: { name: "WFCS Activity Panel", version: "1.0.0" },
+            appCapabilities: {},
+            protocolVersion: "2025-11-25"
+          });
+          if (initRes && initRes.hostContext && initRes.hostContext.styles) {
+            applyVars(initRes.hostContext.styles.variables);
+          }
+          sendNotification("ui/notifications/initialized", {});
+        } catch (_) {}
+      })();
+    })();
+  </script>
+</body>
+</html>

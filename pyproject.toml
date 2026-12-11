@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wfcs"
+version = "1.1.13"
+description = "Windows Focused Computer-Use Server (WFCS) — secure-by-default, UIA-first Windows 11 STDIO MCP server"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anyio>=4.5,<5",
+    "mcp>=1.30.0,<2.0.0",
+    "pydantic>=2.7.0,<3.0.0",
+    "mss>=9.0.1,<11.0.0",
+    "Pillow>=10.3.0,<14.0.0",
+    "pywinauto>=0.6.8,<1.0.0",
+    "comtypes>=1.4.0",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.scripts]
+wfcs = "wfcs.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wfcs = ["services/activity.html", "services/antigravity-pink.cur"]

@@ -1,0 +1,11 @@
+{
+  "name": "wfcs",
+  "displayName": "WFCS — Windows Focused Computer-Use Server",
+  "version": "1.1.13",
+  "description": "Secure-by-default, UI-Automation-first Windows 11 desktop observation and controlled interaction STDIO MCP server.",
+  "suggestedPrompts": [
+    "Check my current WFCS safety mode and active foreground window",
+    "Inspect the UI Automation tree of my focused Windows application",
+    "Capture my active window in memory and verify controls safely"
+  ]
+}

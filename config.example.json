@@ -1,0 +1,45 @@
+{
+  "mode": "read_only",
+  "allowed_apps": [],
+  "allowed_launch_apps": [],
+  "blocked_processes": [],
+  "blocked_title_keywords": [
+    "user account control",
+    "windows security",
+    "windows hello",
+    "lock screen",
+    "credential",
+    "enter your password",
+    "password prompt",
+    "passcode"
+  ],
+  "require_approval_for_consequential": true,
+  "restrict_observation_to_allowlist": false,
+  "screenshot": {
+    "default_format": "png",
+    "max_width": 1280,
+    "max_height": 800,
+    "jpeg_quality": 85,
+    "save_to_disk": false
+  },
+  "safety": {
+    "corner_failsafe": true,
+    "action_timeout_seconds": 10.0,
+    "max_wait_seconds": 30.0,
+    "max_type_length": 2000,
+    "max_scroll_clicks": 20,
+    "require_foreground_match": true,
+    "emergency_stop_file": "EMERGENCY_STOP"
+  },
+  "uia": {
+    "default_max_depth": 4,
+    "max_allowed_depth": 8,
+    "default_max_elements": 150,
+    "max_allowed_elements": 500,
+    "redact_password_values": true
+  },
+  "logging": {
+    "level": "INFO",
+    "log_to_file": false
+  }
+}
