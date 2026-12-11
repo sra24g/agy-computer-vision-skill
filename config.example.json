@@ -1,6 +1,6 @@
 {
   "mode": "read_only",
-  "allowed_apps": [],
+  "allowed_apps": ["*"],
   "allowed_launch_apps": [],
   "blocked_processes": [],
   "blocked_title_keywords": [

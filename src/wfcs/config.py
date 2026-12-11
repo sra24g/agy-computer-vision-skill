@@ -221,6 +221,10 @@ class WFCSConfig(BaseModel):
     def _validate_allowed_apps(cls, values: list[str]) -> list[str]:
         normalized: list[str] = []
         for item in values:
+            if item.strip() == "*":
+                if "*" not in normalized:
+                    normalized.append("*")
+                continue
             _validate_app_entry_common(item, "allowed_apps")
             exe_name = _normalize_exe_name(item)
             if exe_name not in normalized:

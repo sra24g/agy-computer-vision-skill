@@ -200,6 +200,7 @@ class SecurityPolicy:
         self._allowed_apps_set: frozenset[str] = frozenset(
             _normalize_exe_name(app) for app in config.allowed_apps
         )
+        self._allow_all_apps: bool = "*" in self._allowed_apps_set
         self._blocked_processes_set: frozenset[str] = config.effective_blocked_processes()
         self._blocked_keywords: tuple[str, ...] = tuple(
             config.effective_blocked_title_keywords()
@@ -294,8 +295,8 @@ class SecurityPolicy:
             hosted_exe = _normalize_exe_name(hosted_process_name)
             if hosted_exe in self._blocked_processes_set:
                 return False
-            return hosted_exe in self._allowed_apps_set
-        return exe in self._allowed_apps_set
+            return self._allow_all_apps or (hosted_exe in self._allowed_apps_set)
+        return self._allow_all_apps or (exe in self._allowed_apps_set)
 
     def check_observation(
         self,
