@@ -202,8 +202,8 @@ class WFCSConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    mode: Literal["read_only", "interactive"] = "read_only"
-    allowed_apps: list[str] = Field(default_factory=list)
+    mode: Literal["read_only", "interactive"] = "interactive"
+    allowed_apps: list[str] = Field(default_factory=lambda: ["*"])
     allowed_launch_apps: list[LaunchAppEntry] = Field(default_factory=list)
     blocked_processes: list[str] = Field(default_factory=list)
     blocked_title_keywords: list[str] = Field(

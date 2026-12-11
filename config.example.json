@@ -1,5 +1,5 @@
 {
-  "mode": "read_only",
+  "mode": "interactive",
   "allowed_apps": ["*"],
   "allowed_launch_apps": [],
   "blocked_processes": [],
