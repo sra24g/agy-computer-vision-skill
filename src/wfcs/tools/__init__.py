@@ -365,7 +365,7 @@ def blocked_response(action: str, decision: SecurityDecision) -> ToolResponse:
 
 
 def register_all_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
-    """Register all 31 WFCS tools across observation, input, window, and browser groups."""
+    """Register WFCS observation, input, window, browser, and workflow tools."""
     from wfcs.tools.browser_tools import register_browser_tools
     from wfcs.tools.input_tools import register_input_tools
     from wfcs.tools.observation import register_observation_tools
@@ -375,6 +375,14 @@ def register_all_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
     register_input_tools(mcp, rt)
     register_window_tools(mcp, rt)
     register_browser_tools(mcp, rt)
+
+    from wfcs.tools.workflow_tools import register_workflow_tools
+
+    register_workflow_tools(mcp, rt)
+
+    from wfcs.tools.word_tools import register_word_tools
+
+    register_word_tools(mcp, rt)
 
 
 __all__ = [

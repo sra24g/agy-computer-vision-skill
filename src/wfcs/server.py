@@ -190,7 +190,7 @@ class HistoryMCP(FastMCP):
 
 
 def load_activity_html() -> str:
-    """Load the self-contained WFCS Activity Panel HTML asset."""
+    """Load the self-contained CS Activity Panel HTML asset."""
     html_path = Path(__file__).resolve().parent / "services" / "activity.html"
     return html_path.read_text(encoding="utf-8")
 
@@ -257,25 +257,18 @@ def create_server(
         history=rt.history,
         name="wfcs",
         instructions=(
-            "WFCS (Windows Focused Computer-Use Server) v"
+            "CS v"
             + __version__
-            + ". Start with wfcs_get_status. Verify the foreground before input. "
-            "Prefer an observed UI Automation name or ID. Use compact UIA discovery or exact name search "
-            "before taking a screenshot. Reuse a current HWND and a known exact selector. "
-            "Use wfcs_click_and_observe to click and return the next view in one call. Use click-and-verify or pass expected_value to wfcs_type_text to verify "
-            "a readable field in the same call. "
-            "After an exact miss, inspect the current view before trying another selector. "
-            "Use a filter or scroll for offscreen controls. Capture only when UIA cannot locate "
-            "or verify the target. Execute the next known step after verification and report the "
-            "verified result and any blocker. Include individual tool timings only when requested. "
-            "Use Chrome profile status for window selection and approved launch. "
-            "Await dependent results and stop on policy blocks."
+            + ". Start with wfcs_get_status(compact=true). Use a directly applicable task tool or "
+            "an observed exact selector. After navigation use wfcs_click_and_observe for the next view. "
+            "Replay only a known saved workflow from its verified starting screen. "
+            "Respect policy and Esc; verify the requested outcome."
         ),
     )
 
     @mcp.resource(
         ACTIVITY_APP_URI,
-        name="WFCS Activity Panel",
+        name="CS Activity Panel",
         description="Interactive status and emergency-stop panel for WFCS desktop automation.",
         mime_type="text/html;profile=mcp-app",
         meta={"ui": {"prefersBorder": True}},

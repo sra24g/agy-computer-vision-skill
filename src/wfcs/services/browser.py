@@ -232,12 +232,9 @@ def verify_observed_browser_url(
     actual_title: str | None = None,
     expected_title: str | None = None,
     redirect_path_prefix: str | None = None,
+    allow_canonical_redirect: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Verify an observed browser address-bar URL strictly matches expected HTTPS target.
-
-    Requires BOTH observed and expected URLs to parse as strict https:// without userinfo,
-    matching host+port and exact path equality (never treating '/' as matching subpaths).
-    """
+    """Verify HTTPS origin and path, with optional bounded path redirects."""
     try:
         exp = validate_https_url(expected_url)
     except ValueError as exc:
@@ -263,7 +260,14 @@ def verify_observed_browser_url(
         redirect_path_prefix and
         (obs.path == redirect_path_prefix or obs.path.startswith(redirect_path_prefix + "/"))
     )
-    if obs.path != exp.path and not within_redirect:
+    base_path = exp.path.rstrip("/")
+    canonical = (
+        allow_canonical_redirect and bool(base_path)
+        and not any(char in base_path + obs.path for char in "%;")
+        and all(segment not in {".", ".."} for segment in obs.path.split("/"))
+        and (obs.path == base_path or obs.path.startswith(base_path + "/"))
+    )
+    if obs.path != exp.path and not (within_redirect or canonical):
         return (
             False,
             f"Path mismatch: expected {exp.path!r}, observed {obs.path!r}.",
@@ -279,10 +283,12 @@ def verify_observed_browser_url(
                 {"expected_title": expected_title, "actual_title": title_text},
             )
 
+    redirected = obs.path != exp.path
     return (
         True,
         f"Verified HTTPS navigation to {obs.host}:{obs.port}{obs.path}.",
-        {"host": obs.host, "port": obs.port, "path": obs.path, "title": actual_title or ""},
+        {"host": obs.host, "port": obs.port, "path": obs.path, "title": actual_title or "",
+         "final_url": obs.raw, "redirected": redirected},
     )
 
 
@@ -323,6 +329,7 @@ def find_address_bar(
     *,
     max_depth: int = 8,
     max_visited: int = 800,
+    native_only: bool = False,
 ) -> UIAElementAdapter | None:
     """Locate browser address bar using locale-resilient UIA heuristics."""
     from collections import deque
@@ -342,10 +349,12 @@ def find_address_bar(
         if ctype == "document":
             continue  # Page content cannot identify the browser address bar.
 
-        if auto_id in ADDRESS_BAR_AUTOMATION_IDS or cls_name in ADDRESS_BAR_CLASS_NAMES:
+        if ctype == "edit" and (
+            auto_id in ADDRESS_BAR_AUTOMATION_IDS or cls_name in ADDRESS_BAR_CLASS_NAMES
+        ) and elem.is_visible and elem.is_enabled:
             return elem
 
-        if ctype == "edit":
+        if ctype == "edit" and not native_only:
             val = elem.get_value() or ""
             if val.startswith("https://") or val.startswith("http://"):
                 return elem

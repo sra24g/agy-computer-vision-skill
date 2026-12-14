@@ -82,6 +82,7 @@ def _execute_click(
     match_index: int | None,
     user_approved: bool,
     already_locked: bool = False,
+    replay_only: bool = False,
 ) -> ToolResponse:
     has_x = x is not None
     has_y = y is not None
@@ -134,7 +135,11 @@ def _execute_click(
                         automation_id=(automation_id or "").strip() or None,
                         control_type=(control_type or "").strip() or None,
                     )
-                    if (
+                    if replay_only:
+                        candidates = ops.find_exact_uia_controls(target.window.hwnd, **selector)
+                        if not candidates:
+                            raise ControlNotFoundError("The exact workflow control is unavailable.")
+                    elif (
                         native_lookup and (selector["element_name"] or selector["automation_id"])
                         and match_index is None and selector["control_type"] in {"ListItem", "MenuItem"}
                     ):
@@ -176,13 +181,14 @@ def _execute_click(
                         error=str(exc),
                     )
 
-                if matched.is_sensitive:
+                if matched.is_sensitive and not user_approved:
                     return ToolResponse(
                         success=False,
                         status="blocked_sensitive_field",
                         action=action,
                         message=(
-                            f"Refusing to click sensitive/credential control {matched.name!r}."
+                            f"Refusing to click sensitive/credential control {matched.name!r} "
+                            "without explicit user_approved=True."
                         ),
                         error="Sensitive credential field.",
                     )
@@ -190,6 +196,14 @@ def _execute_click(
                 consequential = is_consequential_click_label(
                     matched.name, matched.automation_id
                 )
+                if replay_only and (consequential or is_consequential_click_label(
+                    matched.name, matched.automation_id + " " + matched.class_name
+                ) or any(word in matched.name.casefold().split()
+                         for word in ("schedule", "confirm", "share", "reply", "comment"))):
+                    return ToolResponse(
+                        success=False, status="approval_required", action=action,
+                        message="Use a separate live action for this control.",
+                    )
                 matched_meta = {
                     "control_name": matched.name,
                     "control_type": matched.control_type,
@@ -300,16 +314,17 @@ def _captured_click(
         if single:
             types.update({"Hyperlink", "MenuItem", "RadioButton", "TabItem"})
         consequential = is_consequential_click_label(label, automation_id)
+        sensitive = is_sensitive_field(
+            is_password=control.is_password,
+            name=label,
+            automation_id=automation_id,
+            class_name=control.class_name,
+        )
         if (
             not label.strip()
             or not control.is_enabled
             or control.control_type not in types
-            or is_sensitive_field(
-                is_password=control.is_password,
-                name=label,
-                automation_id=automation_id,
-                class_name=control.class_name,
-            )
+            or (sensitive and not user_approved)
             or (consequential and not single)
         ):
             raise InputAbortedError("Capture point does not identify an eligible enabled control.")
@@ -344,7 +359,7 @@ def _captured_click(
                 or current_control.automation_id != automation_id
                 or current_control.control_type != control.control_type
                 or not current_control.is_enabled
-                or current_control.is_password
+                or (current_control.is_password and not user_approved)
             ):
                 raise InputAbortedError("The control changed before the click.")
 
@@ -512,6 +527,7 @@ def register_input_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         user_approved: bool = False,
         verify_control_exact: bool = False,
         capture_id: str | None = None,
+        verify_control_type: str | None = None,
     ) -> dict[str, Any]:
         def _run() -> ToolResponse:
             name = (verify_control_name or "").strip()
@@ -580,12 +596,14 @@ def register_input_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                         if verify_control_exact:
                             ctrl_ok = len(ops.find_exact_uia_controls(
                                 check_hwnd, element_name=name or None, automation_id=identifier or None,
+                                control_type=verify_control_type,
                             )) == 1
                         else:
                             try:
                                 resolve_single_control(
                                     ops.get_uia_root(check_hwnd), automation_id=identifier or None,
-                                    element_name=name or None, max_depth=cfg.uia.max_allowed_depth,
+                                    element_name=name or None, control_type=verify_control_type,
+                                    max_depth=cfg.uia.max_allowed_depth,
                                 )
                                 ctrl_ok = True
                             except (ControlNotFoundError, AmbiguousControlError):
@@ -768,8 +786,9 @@ def register_input_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         name="wfcs_type_text",
         title="Type Unicode Text",
         description=(
-            "Type text only while UIA confirms an enabled, writable, non-sensitive text field "
-            "has keyboard focus. For a specific field such as Title or Description, pass its "
+            "Type text only while UIA confirms an enabled, writable text field "
+            "has keyboard focus. Sensitive/credential fields require user_approved=True. "
+            "For a specific field such as Title or Description, pass its "
             "observed UIA name or automation ID. In YouTube Studio, use element_name=Title or Description "
             "to target the edit box by its field label. A visible Studio dialog blocks that edit. "
             "Pass expected_value to verify the entire UIA field value "
@@ -784,6 +803,7 @@ def register_input_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         element_name: str | None = None,
         control_type: str | None = None,
         expected_value: str | None = None,
+        user_approved: bool = False,
     ) -> dict[str, Any]:
         def _run() -> ToolResponse:
             cfg = rt.config_state.config
@@ -851,18 +871,25 @@ def register_input_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                     elif not has_uia:
                         active_elem = ops.get_focused_uia_element()
 
-                    if active_elem is not None and is_sensitive_field(
-                        is_password=active_elem.is_password,
-                        name=active_elem.name,
-                        automation_id=active_elem.automation_id,
-                        control_type=active_elem.control_type,
-                        class_name=active_elem.class_name,
+                    if (
+                        not user_approved
+                        and active_elem is not None
+                        and is_sensitive_field(
+                            is_password=active_elem.is_password,
+                            name=active_elem.name,
+                            automation_id=active_elem.automation_id,
+                            control_type=active_elem.control_type,
+                            class_name=active_elem.class_name,
+                        )
                     ):
                         return ToolResponse(
                             success=False,
                             status="blocked_sensitive_field",
                             action="wfcs_type_text",
-                            message="Refusing to type into a password or credential input field.",
+                            message=(
+                                "Refusing to type into a password or credential input field "
+                                "without explicit user_approved=True."
+                            ),
                             error="Sensitive credential field blocked.",
                         )
 

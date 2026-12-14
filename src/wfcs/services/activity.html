@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WFCS Activity Panel</title>
+  <title>CS Activity Panel</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -109,7 +109,7 @@
 <body>
   <div class="card">
     <div class="header">
-      <div class="title">WFCS Desktop Activity</div>
+      <div class="title">CS Desktop Activity</div>
       <span id="status-badge" class="badge">Idle</span>
     </div>
     <div class="grid">
@@ -260,7 +260,7 @@
         try {
           const res = await sendRequest("tools/call", {
             name: "wfcs_emergency_stop",
-            arguments: { clear: false, reason: "Triggered from WFCS Activity Panel" }
+            arguments: { clear: false, reason: "Triggered from CS Activity Panel" }
           });
           handleToolResult(res);
         } catch (_) {}
@@ -269,7 +269,7 @@
       (async () => {
         try {
           const initRes = await sendRequest("ui/initialize", {
-            appInfo: { name: "WFCS Activity Panel", version: "1.0.0" },
+            appInfo: { name: "CS Activity Panel", version: "1.0.0" },
             appCapabilities: {},
             protocolVersion: "2025-11-25"
           });

@@ -43,7 +43,9 @@ def _read_browser_address_bar(rt: WFCSRuntime, hwnd: int) -> str | None:
     ops = get_ops(rt)
     with com_initialized():
         root = ops.get_uia_root(hwnd)
-        addr = find_address_bar(root, max_depth=rt.config_state.config.uia.max_allowed_depth)
+        addr = find_address_bar(
+            root, max_depth=rt.config_state.config.uia.max_allowed_depth, native_only=True,
+        )
         if addr is None:
             return None
         displayed = addr.get_value() or ""
@@ -163,7 +165,9 @@ def register_browser_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         title="Open Verified HTTPS Web Page",
         description=(
             "Navigate an allowlisted Chromium browser window to a strict https:// URL "
-            "(no userinfo) and verify scheme, host, port, path, and optional title. Use redirect_path_prefix only for an expected same-origin redirect."
+            "and return the verified final URL. A same-origin trailing slash or child path of a "
+            "specific requested page is accepted by default. For another expected same-origin "
+            "destination use redirect_path_prefix. Set allow_canonical_redirect=false for exact paths."
         ),
     )
     def wfcs_open_web_page(
@@ -172,6 +176,7 @@ def register_browser_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         expected_title: str | None = None,
         timeout_seconds: float = 10.0,
         redirect_path_prefix: str | None = None,
+        allow_canonical_redirect: bool = True,
     ) -> dict[str, Any]:
         def _run() -> ToolResponse:
             parsed = validate_https_url(url)
@@ -211,7 +216,32 @@ def register_browser_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
             with rt.session.operation_scope(
                 "wfcs_open_web_page", timeout_seconds=cfg.safety.action_timeout_seconds
             ):
-                # Focus address bar via Ctrl+L, type strict HTTPS URL, press Enter
+                # A Chrome profile picker is a window without a native address bar.
+                def address_bar():
+                    return find_address_bar(
+                        ops.get_uia_root(target.window.hwnd),
+                        max_depth=cfg.uia.max_allowed_depth, native_only=True,
+                    )
+
+                with com_initialized():
+                    pre_verify()
+                    bar = address_bar()
+                    if bar is None:
+                        return ToolResponse(
+                            success=False, status="verification_failed", action="wfcs_open_web_page",
+                            message="No native address bar. Inspect the window and finish any Chrome profile picker.",
+                            details={"hwnd": target.window.hwnd, "next_tool": "wfcs_get_ui_tree"},
+                        )
+                    previous = (bar.get_value() or "").split("://", 1)[-1].rstrip("/")
+                    del bar
+
+                def verify_omnibox() -> None:
+                    pre_verify()
+                    with com_initialized():
+                        bar = address_bar()
+                        if bar is None or not bar.has_keyboard_focus:
+                            raise InputAbortedError("The native address bar lacks keyboard focus.")
+
                 rt.input_driver.hotkey(
                     ["ctrl", "l"],
                     corner_failsafe=cfg.safety.corner_failsafe,
@@ -224,14 +254,14 @@ def register_browser_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                     corner_failsafe=cfg.safety.corner_failsafe,
                     on_failsafe=lambda: rt.session.trigger_esc_abort("Corner (0,0) failsafe"),
                     abort_check=rt.session.check_not_aborted,
-                    pre_input_verify=pre_verify,
+                    pre_input_verify=verify_omnibox,
                 )
                 rt.input_driver.press_key(
                     "enter",
                     corner_failsafe=cfg.safety.corner_failsafe,
                     on_failsafe=lambda: rt.session.trigger_esc_abort("Corner (0,0) failsafe"),
                     abort_check=rt.session.check_not_aborted,
-                    pre_input_verify=pre_verify,
+                    pre_input_verify=verify_omnibox,
                 )
 
                 deadline = time.monotonic() + bounded_timeout
@@ -239,6 +269,8 @@ def register_browser_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                 last_details: dict[str, Any] = {}
                 reveal_after = time.monotonic() + 0.5
                 tried_reveal = False
+                candidate_url = ""
+                candidate_since = 0.0
                 while True:
                     rt.session.check_not_aborted()
                     observed = _read_browser_address_bar(rt, target.window.hwnd) or ""
@@ -267,10 +299,26 @@ def register_browser_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                         actual_title=actual_title,
                         expected_title=expected_title,
                         redirect_path_prefix=prefix,
+                        allow_canonical_redirect=allow_canonical_redirect,
                     )
                     last_reason = msg
                     last_details = details
+                    if ok and details["redirected"]:
+                        current = observed.split("://", 1)[-1].rstrip("/")
+                        now = time.monotonic()
+                        if current == previous:
+                            ok = False
+                            last_reason = "The candidate redirect was already in the address bar before navigation."
+                        elif observed != candidate_url:
+                            candidate_url, candidate_since = observed, now
+                            ok = False
+                            last_reason = "Waiting for the redirect to settle."
+                        elif now - candidate_since < 0.2:
+                            ok = False
+                    else:
+                        candidate_url = ""
                     if ok:
+                        pre_verify()
                         return ToolResponse(
                             success=True,
                             status="ok",

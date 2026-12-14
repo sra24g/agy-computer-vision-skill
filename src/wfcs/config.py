@@ -361,7 +361,7 @@ def load_config(
     )
 
     if not config_path.exists():
-        cfg = WFCSConfig()
+        cfg = WFCSConfig(mode="read_only")
         configure_logging(cfg, data_dir=data_dir, environ=environ)
         return RuntimeConfigState(
             config=cfg,
@@ -386,7 +386,7 @@ def load_config(
             load_error=None,
         )
     except Exception as exc:
-        cfg = WFCSConfig()
+        cfg = WFCSConfig(mode="read_only")
         logger = configure_logging(cfg, data_dir=data_dir, environ=environ)
         logger.error(
             "Invalid WFCS configuration at %s; failing closed to read_only mode: %s",

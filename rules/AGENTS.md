@@ -1,6 +1,6 @@
-# WFCS rules
+# CS rules
 
-Call `wfcs_get_status` immediately using registered MCP tools. For Chrome profile switches pass `intent="chrome_profile"`. Skip preliminary plan files and schema reads for known calls.
+Call `wfcs_get_status(compact=true)` immediately using registered MCP tools. For Chrome profile switches pass `intent="chrome_profile"`. Skip preliminary plan files and schema reads for known calls.
 
 - Enforce mode, allowlists, blocked titles/processes and launch-argument limits. Stop on Esc, emergency stop or corner failsafe. Clearing a stop requires explicit approval.
 - Confirm immediately before launch, close, send, post, pay, purchase, delete, overwrite, install, upload, destructive input or account/security changes. Approval applies only to the confirmed action. Never batch a consequential commit.

@@ -46,12 +46,12 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         name="wfcs_get_status",
         title="Get WFCS Status",
         description=(
-            "Return WFCS policy mode, allowlists, emergency-stop state, session activity, "
+            "Use compact=true for task startup. Full status includes session activity, "
             "DPI awareness, and sanitized error summary."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def wfcs_get_status(intent: Literal["chrome_profile"] | None = None) -> dict[str, Any]:
+    def wfcs_get_status(intent: Literal["chrome_profile"] | None = None, compact: bool = False) -> dict[str, Any]:
         def _run() -> ToolResponse:
             cfg = rt.config_state.config
             ops = get_ops(rt)
@@ -90,6 +90,21 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                     message=message, details=details,
                 )
             fg = ops.get_foreground_window(rt.policy)
+            if compact:
+                stopped = rt.policy.is_emergency_stopped()
+                window = None
+                if fg is not None:
+                    window = {"hwnd": fg.window.hwnd, "process_name": fg.window.process_name,
+                              "is_allowed": fg.window.is_allowed, "is_blocked": fg.window.is_blocked}
+                    if fg.window.is_allowed and not fg.window.is_blocked:
+                        window["title"] = fg.window.title
+                return ToolResponse(
+                    success=True, status="ok", action="wfcs_get_status", verified=True,
+                    message="Emergency stop active." if stopped else f"CS {__version__}: {cfg.mode}.",
+                    details={"version": __version__, "mode": cfg.mode, "emergency_stop": stopped,
+                             "config_status": rt.config_state.load_status,
+                             "allowed_apps": list(cfg.allowed_apps), "foreground_window": window},
+                )
             details = {
                 "version": __version__,
                 "mode": cfg.mode,
@@ -112,7 +127,7 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                 success=True,
                 status="ok",
                 action="wfcs_get_status",
-                message=f"WFCS v{__version__} ready (mode={cfg.mode}).",
+                message=f"CS v{__version__} ready (mode={cfg.mode}).",
                 verified=True,
                 details=details,
             )
@@ -124,10 +139,14 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         title="Start WFCS Session",
         description=(
             "Start a desktop automation session, enabling the Esc emergency-stop keyboard hook "
-            "and capture-excluded activity card."
+            "and capture-excluded activity card. Pass workflow and the current HWND to save a named "
+            "replay after success. Browser workflows also require the repeatable HTTPS workflow_url."
         ),
     )
-    def wfcs_start_session(goal: str = "Desktop task") -> dict[str, Any]:
+    def wfcs_start_session(
+        goal: str = "Desktop task", workflow: str | None = None,
+        hwnd: int | None = None, workflow_url: str | None = None,
+    ) -> dict[str, Any]:
         def _run() -> ToolResponse:
             if rt.policy.is_emergency_stopped():
                 return ToolResponse(
@@ -138,9 +157,18 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                     error="Emergency stop active.",
                 )
             was_active = rt.session.get_snapshot()["active"]
+            recording = None
+            if workflow is not None:
+                from wfcs.tools.workflow_tools import start_recording
+
+                if was_active:
+                    raise ValueError("Finish the active session before recording another workflow.")
+                recording = start_recording(rt, workflow, hwnd, workflow_url)
+            elif workflow_url is not None:
+                raise ValueError("Provide a workflow name with its URL.")
             snap = rt.session.start(goal=goal)
             if not was_active and not rt.policy.is_emergency_stopped():
-                rt.history.begin(goal)
+                rt.history.begin(goal, recording)
             if rt.policy.is_emergency_stopped():
                 rt.history.discard()
             return ToolResponse(
@@ -187,7 +215,7 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         title="Search Completed WFCS Tasks",
         description=(
             "Search local completed task history by goal or summary. Specify task_id to read "
-            "the saved JSON command templates. Verify the current window and inputs before reuse."
+            "the saved JSON audit. For repeatable desktop clicks use wfcs_replay_workflow."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
@@ -424,7 +452,9 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         cfg = rt.config_state.config
         sc = cfg.screenshot
 
-        def _err(status: Any, msg: str) -> list[TextContent | ImageContent]:
+        def _err(
+            status: Any, msg: str, details: dict[str, Any] | None = None,
+        ) -> list[TextContent | ImageContent]:
             elapsed = int((time.monotonic() - t0) * 1000)
             payload = rt.make_response(
                 success=False,
@@ -433,6 +463,7 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                 message=msg,
                 verified=False,
                 elapsed_ms=elapsed,
+                details=details,
                 error=msg,
             )
             resp = ToolResponse.model_validate(payload)
@@ -445,7 +476,14 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
             if for_batch:
                 foreground = ops.get_foreground_window(rt.policy)
                 if foreground is None or foreground.window.hwnd != hwnd:
-                    return _err("verification_failed", "Focus the target before capturing a batch.")
+                    details = {"hwnd": hwnd, "next_tool": "wfcs_focus_window"}
+                    if foreground is not None and foreground.window.is_allowed:
+                        details["foreground_hwnd"] = foreground.window.hwnd
+                    return _err(
+                        "verification_failed",
+                        "Batch capture requires the foreground HWND. Focus the target for clicking or omit for_batch for inspection only.",
+                        details,
+                    )
                 batch_bounds = ops.get_capture_rect(hwnd)
             fmt = image_format or sc.default_format
             if fmt not in ("png", "jpeg"):
@@ -646,7 +684,8 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         title="Click and Observe the Next View",
         description=(
             "Move and click a known UIA control or point, then return the resulting view in one call. "
-            "Default uses compact UIA with a screenshot fallback if no controls or name_filter matches. "
+            "Default uses compact UIA with a screenshot fallback if no controls match. "
+            "Use exact_match=true with a known name_filter to query UIA directly. "
             "Set view=image for visually driven work. For image pixels pass the capture_id from a "
             "previous screenshot and its x,y. Inspect the returned view before making another input."
         ),
@@ -662,6 +701,7 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
         view: Literal["auto", "image"] = "auto",
         name_filter: str | None = None,
         user_approved: bool = False,
+        exact_match: bool = False,
     ) -> list[TextContent | ImageContent]:
         from wfcs.tools.input_tools import _click_image_point, _execute_click
 
@@ -694,6 +734,11 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
                     and (foreground.window.hwnd == hwnd or ops.is_owned_window(foreground.window.hwnd, hwnd))
                 ):
                     target = foreground.window.hwnd
+                elif foreground and rt.policy.check_observation(
+                    foreground.window, hosted_process_name=foreground.hosted_process_name,
+                ).allowed and foreground.window.is_allowed:
+                    result.details["foreground_hwnd"] = foreground.window.hwnd
+                    result.details["next_tool"] = "wfcs_get_ui_tree"
             return result
 
         result = rt.run_sync(action, click)
@@ -709,12 +754,14 @@ def register_observation_tools(mcp: FastMCP, rt: WFCSRuntime) -> None:
             return respond()
 
         if view == "auto":
-            tree = wfcs_get_ui_tree(hwnd=target, compact=True, name_filter=name_filter)
-            if not tree["success"]:
+            tree = wfcs_get_ui_tree(
+                hwnd=target, compact=True, name_filter=name_filter, exact_match=exact_match,
+            )
+            if not tree["success"] and tree["status"] not in {"execution_error", "verification_failed"}:
                 result["details"]["observation"] = tree
                 return respond()
             details = tree["details"]
-            if details["included_count"]:
+            if details.get("included_count"):
                 controls = details["controls"]
                 result["details"]["observation"] = {
                     "hwnd": target,

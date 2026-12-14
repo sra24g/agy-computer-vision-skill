@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from wfcs.security import is_sensitive_field
+from wfcs.services.workflow_store import WorkflowRecording, WorkflowStore
 from wfcs.services.telemetry import sanitize_error_message
 
 HISTORY_LIMIT = 60
@@ -41,7 +42,7 @@ _DYNAMIC_VALUES = frozenset({
 _HISTORY_TOOLS = frozenset({
     "wfcs_capture_screen", "wfcs_get_ui_tree", "wfcs_wait_for_control", "wfcs_focus_window",
     "wfcs_launch_app", "wfcs_close_window", "wfcs_open_web_page", "wfcs_click",
-    "wfcs_double_click", "wfcs_right_click", "wfcs_click_and_verify", "wfcs_click_batch",
+    "wfcs_double_click", "wfcs_right_click", "wfcs_click_and_verify", "wfcs_click_and_observe", "wfcs_click_batch",
     "wfcs_move_mouse", "wfcs_type_text", "wfcs_press_key", "wfcs_hotkey", "wfcs_scroll",
     "wfcs_drag", "wfcs_choose_upload_files", "wfcs_download_baseline", "wfcs_wait_downloads",
     "wfcs_download_batch", "wfcs_switch_chrome_profile",
@@ -83,6 +84,7 @@ def _arguments(arguments: dict[str, Any]) -> dict[str, Any]:
 class TaskRecord:
     task_id: str
     goal: str
+    workflow: WorkflowRecording | None = None
     commands: list[dict[str, Any]] = field(default_factory=list)
     dropped_commands: int = 0
     command_bytes: int = 0
@@ -91,13 +93,14 @@ class TaskRecord:
 class TaskHistory:
     def __init__(self, data_dir: Path) -> None:
         self.directory = data_dir / "prevvious task"
+        self.workflows = WorkflowStore(data_dir / "workflows")
         self._lock = threading.Lock()
         self._active: TaskRecord | None = None
 
-    def begin(self, goal: str) -> None:
+    def begin(self, goal: str, workflow: WorkflowRecording | None = None) -> None:
         task_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid4().hex[:8]
         with self._lock:
-            self._active = TaskRecord(task_id, _history_text(goal, "Desktop task"))
+            self._active = TaskRecord(task_id, _history_text(goal, "Desktop task"), workflow)
 
     def active_id(self) -> str | None:
         with self._lock:
@@ -117,6 +120,8 @@ class TaskHistory:
             active = self._active
             if active is None or active.task_id != task_id:
                 return
+            if active.workflow is not None:
+                active.workflow.record(name, arguments, success, verified, _history_text)
             entry = {
                 "tool": name, "arguments": _arguments(arguments),
                 "success": success, "verified": verified,
@@ -155,7 +160,13 @@ class TaskHistory:
         finally:
             if draft.is_dir():
                 shutil.rmtree(draft)
-        return {"task_id": active.task_id, "commands": len(active.commands)}
+        result = {"task_id": active.task_id, "commands": len(active.commands)}
+        if active.workflow is not None:
+            result["workflow_steps"] = len(active.workflow.steps)
+            if active.workflow.steps:
+                self.workflows.save(active.workflow, active.task_id, payload["summary"])
+                result["workflow"] = active.workflow.name
+        return result
 
     def _read(self, task_id: str) -> dict[str, Any]:
         if not _HISTORY_ID.fullmatch(task_id):
